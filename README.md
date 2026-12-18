@@ -39,7 +39,42 @@ Needs Node 20.11 or newer, and `claude` or `codex` signed in.
    - `approvers`: names from `people` who may approve work on this computer. Normally just you.
    - `t3`: only for T3 Code, see [T3 Code threads](#t3-code-threads).
    - `work`: the command for approved work. Leave it out and this computer's agent can only talk.
-4. Run `npm start`. The bot answers while this is running.
+4. Run `npm start`. The bot answers while this is running. To have it start by itself, see [Start by itself](#start-by-itself).
+
+## Start by itself
+
+For Linux and WSL with systemd. This starts and stops the bot together with T3 Code.
+
+1. Save this as `~/.config/systemd/user/discord-agents.service`. Change `WorkingDirectory` to where you cloned this, and `PATH` so that it has the folders of `node`, your agent and your test commands:
+
+   ```ini
+   [Unit]
+   Description=Discord bot for the agents on this computer
+   After=t3code.service
+   PartOf=t3code.service
+
+   [Service]
+   WorkingDirectory=%h/discord-agents
+   Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+   ExecStart=/usr/bin/env node --env-file=.env bridge.mjs
+   Restart=on-failure
+   RestartSec=10
+
+   [Install]
+   WantedBy=t3code.service
+   ```
+
+2. Change it if T3 Code is not a background service here (`t3 service status` tells you):
+   - **T3 Code is an app, also the Windows app with WSL:** remove the `After` and `PartOf` lines, set `WantedBy=default.target` and `Restart=always`, and use this `ExecStart`. It waits for T3 Code, and stops when T3 Code stops.
+
+     ```ini
+     ExecStart=/bin/bash -c 'until t3=$$(pgrep -xo t3); do sleep 5; done; node --env-file=.env bridge.mjs & tail -f /dev/null --pid=$$t3 & wait -n'
+     ```
+
+   - **No T3 Code:** remove the `After` and `PartOf` lines and set `WantedBy=default.target`. The bot starts when you log in.
+3. Stop the bot if it is still running from `npm start`, then run `systemctl --user daemon-reload` and `systemctl --user enable --now discord-agents`.
+
+`journalctl --user -u discord-agents -f` shows its log. After a `git pull` or a change to `config.json`, run `systemctl --user restart discord-agents`.
 
 ## Approving work
 
