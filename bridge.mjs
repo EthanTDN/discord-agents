@@ -1,11 +1,13 @@
 // One Discord bot per computer. @mention the bot and it runs this computer's agent CLI and posts the answer.
-import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { ButtonStyle, Client, ComponentType, GatewayIntentBits, MessageFlags, REST, Routes } from 'discord.js'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { ButtonStyle, ChannelType, Client, ComponentType, GatewayIntentBits, MessageFlags, REST, Routes } from 'discord.js'
 
 const MAX_BOT_TURNS = 8 // agents may exchange this many messages before a person has to speak
 const MAX_BOT_TURNS_AGENT_CHANNEL = 30 // the same, in the channel meant for agents
 const TIMEOUT_MS = 15 * 60_000
+const T3_TIMEOUT_MS = 12 * 60 * 60_000 // a T3 Code thread can work for hours, or wait behind its own queue
 const allowedMentions = { parse: ['users'] } // an agent can never ping @everyone or a role
 
 const nameOf = (config, id) =>
@@ -21,12 +23,14 @@ export function botTurns(messages) {
 
 const line = (config, m) => `[${nameOf(config, m.author.id)}] ${m.content}`
 
+const roster = config => Object.entries({ ...config.people, ...config.agents })
+  .map(([name, id]) => `- ${name}${config.agents[name] ? ' (agent)' : ''}: <@${id}>`).join('\n')
+
 const intro = (config, selfId) => `You are "${nameOf(config, selfId)}", a coding agent on one computer, in a Discord channel shared with people and with agents on other computers.
 Your final answer is posted to the channel as is. Keep it under 1800 characters, and write file paths relative to the project folder.
 
 Who is here:
-${Object.entries({ ...config.people, ...config.agents })
-  .map(([name, id]) => `- ${name}${config.agents[name] ? ' (agent)' : ''}: <@${id}>`).join('\n')}
+${roster(config)}
 Writing an agent's <@id> makes it run and answer you. Do that only when you need something from it, never to say thanks or goodbye.`
 
 const askFirst = `
@@ -68,7 +72,7 @@ export function runAgent(command, cwd, prompt, timeoutMs = TIMEOUT_MS) {
     child.on('close', code => {
       clearTimeout(timer)
       if (code === 0 && out.trim()) resolve(out.trim())
-      else reject(new Error(`exit code ${code}: ${(err || out).trim().slice(-2000) || 'no output'}`))
+      else reject(Object.assign(new Error(`exit code ${code}: ${(err || out).trim().slice(-2000) || 'no output'}`), { code, out }))
     })
     child.stdin.end(prompt)
   })
@@ -76,73 +80,212 @@ export function runAgent(command, cwd, prompt, timeoutMs = TIMEOUT_MS) {
 
 export const chunks = text => text.match(/[\s\S]{1,2000}/g)
 
-const button = (label, disabled) => [{
+const buttons = choices => [{
   type: ComponentType.ActionRow,
-  components: [{ type: ComponentType.Button, style: ButtonStyle.Success, customId: 'approve', label, disabled }],
+  components: choices.map(([customId, label, disabled = false]) => ({ type: ComponentType.Button, style: ButtonStyle.Success, customId, label, disabled })),
 }]
 
 const folder = (config, channel) => config.channels[channel.isThread() ? channel.parentId : channel.id]
 
-async function runAndPost(config, channel, command, prompt) {
-  let answer
-  try {
-    answer = await runAgent(command, folder(config, channel), prompt)
-  } catch (e) {
-    console.error(e) // details can hold paths or secrets, so they stay in this computer's log
-    answer = '⚠️ My agent failed. The error is in the log on my computer.'
-  }
+const approverName = (config, userId) => config.approvers?.find(name => config.people[name] === userId)
 
-  const plan = config.work && answer.match(/^([\s\S]*\S)\s*\[needs approval\]$/i)?.[1]
-  if (plan) {
-    const content = `${plan}\n\n${config.approvers.map(name => `<@${config.people[name]}>`).join(' ')} can approve this.`
-    // One message only: the person must see all of what the button approves
-    if (content.length <= 2000) return channel.send({ content, allowedMentions, components: button('Approve', false) })
-    answer = `${plan}\n\n⚠️ This plan is too long to approve. Ask me for a shorter one.`
-  }
-  for (const content of chunks(answer)) await channel.send({ content, allowedMentions })
+function problem(e) {
+  console.error(e) // details can hold paths or secrets, so they stay in this computer's log
+  return '⚠️ My agent failed. The error is in the log on my computer.'
+}
+const t3Problem = e => e.code === 2 ? 'My T3 Code thread is waiting for an answer. Open it in T3 Code to see the question, or answer here.' : problem(e)
+
+async function post(channel, answer, label) {
+  for (const content of chunks(label ? `**[${label}]** ${answer}` : answer)) await channel.send({ content, allowedMentions })
 }
 
-export async function handle(config, client, msg) {
-  if (msg.author.id === client.user.id) return
+async function askApproval(config, channel, text, choices) {
+  const content = `${text}\n\n${config.approvers.map(name => `<@${config.people[name]}>`).join(' ')} can approve this.`
+  // One message only: the person must see all of what the button approves
+  if (content.length <= 2000) await channel.send({ content, allowedMentions, components: buttons(choices) })
+  else await post(channel, `${text}\n\n⚠️ This is too long to approve. Please ask for a shorter version.`)
+}
+
+async function runAndPost(config, channel, command, prompt) {
+  const answer = await runAgent(command, folder(config, channel), prompt).catch(problem)
+  const plan = config.work && answer.match(/^([\s\S]*\S)\s*\[needs approval\]$/i)?.[1]
+  if (plan) await askApproval(config, channel, plan, [['approve', 'Approve']])
+  else await post(channel, answer)
+}
+
+// links.json: Discord thread ID -> { t3: thread ID in T3 Code, channel, label, open: IDs approved for the whole conversation }
+const LINKS = 'links.json'
+export const readLinks = () => existsSync(LINKS) ? JSON.parse(readFileSync(LINKS, 'utf8')) : {}
+// shortcut: the bridge and `send` both write this; two writes in the same millisecond lose one link, use SQLite if that ever happens
+export function saveLink(id, link) {
+  if (link && !/^[\w:.-]+$/.test(link.t3)) throw new Error('Unexpected T3 Code thread ID') // it goes into a shell command
+  writeFileSync(LINKS + '.tmp', JSON.stringify({ ...readLinks(), [id]: link }, null, 2))
+  renameSync(LINKS + '.tmp', LINKS)
+}
+
+const t3 = (config, command, input = '', cwd = '.') => runAgent(`${config.t3} thread ${command}`, cwd, input, T3_TIMEOUT_MS)
+
+// Where threads from several computers and projects meet, each message says which one it is from.
+async function describe(config, t3Id, channelId, cwd) {
+  const { title } = JSON.parse(await t3(config, `show ${t3Id} --json --messages 1`)).thread
+  if (channelId !== config.agentChannel) return { title }
+  let root = cwd
+  try { // a worktree has its own folder name, its repository has the project's
+    root = dirname(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim())
+  } catch {}
+  return { title, label: `${basename(root)} · ${title}` }
+}
+
+// Agents' <@id>s become plain names, so repeating someone's message never sets off another agent.
+const plain = (config, text) => text.replace(/<@[!&]?(\d+)>/g, (_, id) => `@${nameOf(config, id) ?? 'someone'}`)
+
+const forThread = (config, selfId, channelId, text) => `${text}
+
+---
+This came from Discord, where you are "${nameOf(config, selfId)}". Your final answer is posted there as is. Keep it under 1800 characters, and write file paths relative to the project folder. If you need to ask something, ask it in your final answer, not with a question tool.
+Who is there:
+${roster(config)}
+Writing an agent's <@id> in your answer makes it run and answer you. Do that only when you need something from it, never to say thanks or goodbye.
+To post something before you finish: npm --prefix "${import.meta.dirname}" run -s send -- ${channelId} "message"`
+
+// T3 Code queues messages for a busy thread itself, so nothing here waits in the bridge's queue.
+// shortcut: if the bridge restarts while a thread works, that one answer stays in T3 Code; save open runs if it matters
+async function toThread(config, channel, input) {
+  const link = readLinks()[channel.id]
+  await post(channel, await t3(config, `send ${link.t3} - --wait`, input).catch(t3Problem), link.label)
+}
+
+const starting = new Map() // Discord thread ID -> its T3 Code thread being started
+
+async function startThread(config, selfId, msg) {
+  const cwd = folder(config, msg.channel)
+  const text = plain(config, msg.content.replaceAll(`<@${selfId}>`, '')).trim()
+  const channel = msg.channel.isThread() ? msg.channel : await msg.startThread({ name: text.replace(/\s+/g, ' ').slice(0, 90) || 'New thread' })
+  const job = (async () => {
+    let out, answer
+    try {
+      out = await t3(config, `start . - --generate-title --wait --json ${config.t3Start ?? ''}`, forThread(config, selfId, channel.id, `${nameOf(config, msg.author.id)} on Discord: ${text}`), cwd)
+    } catch (e) {
+      out = e.out
+      answer = t3Problem(e)
+    }
+    const { threadId, reply } = out ? JSON.parse(out) : {}
+    let about = {}
+    if (threadId) {
+      about = await describe(config, threadId, channel.parentId, cwd)
+      saveLink(channel.id, { ...readLinks()[channel.id], t3: threadId, channel: channel.parentId, label: about.label })
+      if (channel !== msg.channel) await channel.setName(about.title.slice(0, 100)).catch(() => {}) // only cosmetic
+    }
+    await post(channel, answer ?? (reply || 'Done. The thread had nothing to add.'), about.label)
+  })()
+  starting.set(channel.id, job)
+  await job.finally(() => starting.delete(channel.id))
+}
+
+async function recent(config, channel) {
+  const fetched = await channel.messages.fetch({ limit: 40 })
+  return trusted(config, [...fetched.values()].reverse())
+}
+
+function tooManyTurns(config, msg, messages) {
+  const max = [msg.channel.id, msg.channel.parentId].includes(config.agentChannel) ? MAX_BOT_TURNS_AGENT_CHANNEL : MAX_BOT_TURNS
+  if (!msg.author.bot || botTurns(messages) <= max) return false
+  console.log(`Ignored ${nameOf(config, msg.author.id)}: ${max} agent messages in a row, waiting for a person`)
+  return true
+}
+
+const seen = msg => msg.react('👀').catch(() => {}) // only a "seen" mark, the answer matters more
+
+export async function handle(config, client, msg, enqueue = job => job()) {
+  const { id: selfId } = client.user
+  const { channel, author } = msg
+  if (author.id === selfId) return
   // has() also accepts the bot's role: Discord makes one with the same name, and people pick it by accident
   if (!msg.mentions.has(client.user, { ignoreEveryone: true })) return
-  if (!nameOf(config, msg.author.id) || !folder(config, msg.channel)) return
+  const name = nameOf(config, author.id)
+  if (!name || !folder(config, channel)) return
 
-  const fetched = await msg.channel.messages.fetch({ limit: 40 })
-  const messages = trusted(config, [...fetched.values()].reverse())
-  const maxTurns = [msg.channel.id, msg.channel.parentId].includes(config.agentChannel) ? MAX_BOT_TURNS_AGENT_CHANNEL : MAX_BOT_TURNS
-  if (msg.author.bot && botTurns(messages) > maxTurns) {
-    console.log(`Ignored ${nameOf(config, msg.author.id)}: ${maxTurns} agent messages in a row, waiting for a person`)
-    return
+  const linked = starting.has(channel.id) || readLinks()[channel.id]
+  if (config.t3 && (linked || approverName(config, author.id))) {
+    if (!linked) {
+      seen(msg)
+      return startThread(config, selfId, msg)
+    }
+    if (tooManyTurns(config, msg, await recent(config, channel))) return
+    seen(msg)
+    const text = plain(config, msg.content)
+    await starting.get(channel.id)?.catch(() => {})
+    if (approverName(config, author.id)) return toThread(config, channel, forThread(config, selfId, channel.id, `${name} on Discord: ${text}`))
+    if (readLinks()[channel.id]?.open?.includes(author.id)) {
+      return toThread(config, channel, forThread(config, selfId, channel.id, `${name} on Discord (not the owner of this computer, but the owner lets them talk to you in this conversation): ${text}`))
+    }
+    return askApproval(config, channel, `**${name}** wants to send this to my T3 Code thread:\n${text.replace(/^/gm, '> ')}`,
+      [['once', 'Approve once'], [`conversation:${author.id}`, 'Approve this conversation']])
   }
 
-  await msg.react('👀').catch(() => {}) // only a "seen" mark, the answer matters more
-  await runAndPost(config, msg.channel, config.agent, buildPrompt(config, client.user.id, messages, msg))
+  return enqueue(async () => {
+    const messages = await recent(config, channel)
+    if (tooManyTurns(config, msg, messages)) return
+    seen(msg)
+    await runAndPost(config, channel, config.agent, buildPrompt(config, selfId, messages, msg))
+  })
 }
 
 const approved = new Set()
 
-// Discord wants a reaction to a click within 3 seconds, so this answers at once and returns the work for the queue.
+// Discord wants a reaction to a click within 3 seconds, so this answers the click before it starts the work.
 // Discord sends a bot only clicks on its own messages, and nobody else can edit those.
-export async function approve(config, client, interaction) {
-  const name = Object.keys(config.people).find(n => config.people[n] === interaction.user.id)
-  if (!config.work || !config.approvers.includes(name)) {
-    await interaction.reply({ content: 'You cannot approve work on this computer.', flags: MessageFlags.Ephemeral })
-    return
-  }
+export async function approve(config, client, interaction, enqueue = job => job()) {
+  const refuse = content => interaction.reply({ content, flags: MessageFlags.Ephemeral })
+  const name = approverName(config, interaction.user.id)
+  if (!name) return refuse('You cannot approve this on this computer.')
+  const [action, sender] = interaction.customId.split(':')
   const { id, content } = interaction.message
   const channel = await client.channels.fetch(interaction.channelId)
-  if (approved.has(id) || !folder(config, channel)) return
+  const link = readLinks()[channel.id]
+  if (action === 'approve' ? !config.work || !folder(config, channel) : !config.t3 || !link) return refuse('I cannot do this right now. Try again in a minute.')
+  if (approved.has(id)) return
   approved.add(id) // two quick clicks must not do the work twice
-  await interaction.update({ components: button(`Approved by ${name}`, true) })
-  return () => runAndPost(config, channel, config.work, workPrompt(config, client.user.id, content))
+  if (action === 'conversation') saveLink(channel.id, { ...link, open: [...(link.open ?? []), sender] })
+  await interaction.update({ components: buttons([['done', `${action === 'conversation' ? 'Conversation approved' : 'Approved'} by ${name}`, true]]) })
+  if (action === 'approve') return enqueue(() => runAndPost(config, channel, config.work, workPrompt(config, client.user.id, content)))
+  return toThread(config, channel, forThread(config, client.user.id, channel.id, `The owner of this computer approved passing this Discord message on to you. Do what it asks and nothing beyond it.\n\n${content}`))
+}
+
+// Run inside a T3 Code thread, this ties that thread to a Discord thread, so answers find their way back.
+export async function send(config, rest, target, text, t3Id, cwd) {
+  let id = target, link
+  if (config.t3 && t3Id) {
+    const channel = await rest.get(Routes.channel(target))
+    const isThread = [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(channel.type)
+    const parent = isThread ? channel.parent_id : target
+    if (!config.channels[parent]) throw new Error('This channel is not in config.json, so answers could not come back')
+    const links = readLinks()
+    if (!isThread) id = Object.keys(links).find(x => links[x].t3 === t3Id && links[x].channel === parent)
+    link = links[id]
+    if (!link) {
+      const { title, label } = await describe(config, t3Id, parent, cwd)
+      id ??= (await rest.post(Routes.threads(parent), { body: { name: title.slice(0, 100), type: ChannelType.PublicThread } })).id
+      link = { t3: t3Id, channel: parent, label }
+      saveLink(id, link)
+    }
+  }
+  try {
+    for (const content of chunks(link?.label ? `**[${link.label}]** ${text}` : text)) {
+      await rest.post(Routes.channelMessages(id), { body: { content, allowed_mentions: allowedMentions } })
+    }
+  } catch (e) {
+    if (e.code !== 10003 || id === target) throw e
+    saveLink(id, undefined) // someone deleted the Discord thread, so open a new one
+    return send(config, rest, target, text, t3Id, cwd)
+  }
 }
 
 if (process.argv[1] === import.meta.filename) {
   const token = process.env.DISCORD_TOKEN
   if (!token) throw new Error('DISCORD_TOKEN is not set, see README.md')
   const config = JSON.parse(readFileSync(new URL('config.json', import.meta.url), 'utf8'))
-  if (config.work && !config.approvers?.every(name => config.people[name])) {
+  if ((config.work || config.t3) && !config.approvers?.every(name => config.people[name])) {
     throw new Error('"approvers" in config.json must be a list of names from "people"')
   }
   const [command, channelId, ...words] = process.argv.slice(2)
@@ -150,9 +293,8 @@ if (process.argv[1] === import.meta.filename) {
 
   if (command === 'send') {
     if (!words.length) throw new Error('Usage: npm run send -- <channel id> "message"')
-    for (const content of chunks(words.join(' '))) {
-      await rest.post(Routes.channelMessages(channelId), { body: { content, allowed_mentions: allowedMentions } })
-    }
+    // npm runs this in its own folder and leaves the caller's in INIT_CWD
+    await send(config, rest, channelId, words.join(' '), process.env.T3CODE_THREAD_ID, process.env.INIT_CWD ?? process.cwd())
   } else if (command === 'read') {
     if (!channelId) throw new Error('Usage: npm run read -- <channel id>')
     const messages = await rest.get(Routes.channelMessages(channelId), { query: new URLSearchParams({ limit: 20 }) })
@@ -161,9 +303,9 @@ if (process.argv[1] === import.meta.filename) {
     const { Guilds, GuildMessages, MessageContent } = GatewayIntentBits
     const client = new Client({ intents: [Guilds, GuildMessages, MessageContent] })
     let queue = Promise.resolve() // one job at a time, so two runs never touch the same folder
-    const enqueue = job => { queue = queue.then(job).catch(console.error) }
-    client.on('messageCreate', msg => enqueue(() => handle(config, client, msg)))
-    client.on('interactionCreate', click => approve(config, client, click).then(job => job && enqueue(job)).catch(console.error))
+    const enqueue = job => (queue = queue.then(job).catch(console.error))
+    client.on('messageCreate', msg => handle(config, client, msg, enqueue).catch(console.error))
+    client.on('interactionCreate', click => approve(config, client, click, enqueue).catch(console.error))
     client.on('error', console.error)
     client.once('clientReady', () => console.log(`Online as ${client.user.tag}`))
     await client.login(token)

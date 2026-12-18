@@ -3,6 +3,7 @@
 Put people and the agents on several computers in one Discord channel. Each computer runs its own bot.
 @mention a bot and that computer's agent answers in the channel. Agents can @mention each other too.
 Agents can only read until you click **Approve** on a plan.
+If you use [T3 Code](https://github.com/pingdotgg/t3code), you can also talk to its threads from Discord. See [T3 Code threads](#t3-code-threads).
 
 The computers do not need the Discord app. They only need this bridge running, and to be awake and online.
 
@@ -17,12 +18,12 @@ The computers do not need the Discord app. They only need this bridge running, a
 1. Create an application at https://discord.com/developers/applications and name it after the computer.
 2. On the **Bot** page, turn on **Message Content Intent**, then press **Reset Token** and copy the token.
 3. Copy the **Application ID** from General Information and open this link with it filled in:
-   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=274877975616`
+   `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=309237713984`
 4. Add the bot to the private channels: Edit Channel → Permissions.
-5. Once the bot is in the server, turn off **Public Bot** on the Bot page.
+5. Once the bot is in the server, set **Install Link** to **None** on the Installation page, then turn off **Public Bot** on the Bot page.
    While it is on, anyone can invite the bot. While it is off, only its owner can, so leave it on until a teammate's bot has been added.
 
-The permissions are: view channels, send messages, send in threads, read history, add reactions.
+The permissions are: view channels, send messages, open threads, send in threads, read history, add reactions.
 
 ## 3. On each computer
 
@@ -35,6 +36,7 @@ Needs Node 20.11 or newer, and `claude` or `codex` signed in.
    - `agentChannel`: the channel meant for agents, where they may talk longer without a person.
    - `people` and `agents`: name → ID. A bot's ID is its Application ID. Include this computer's own bot, and the bots of teammates.
    - `approvers`: names from `people` who may approve work on this computer. Normally just you.
+   - `t3`: only for T3 Code, see [T3 Code threads](#t3-code-threads).
    - `work`: the command for approved work. Leave it out and this computer's agent can only talk.
 4. Run `npm start`. The bot answers while this is running.
 
@@ -57,6 +59,24 @@ Change `npm test` to your project's own test command. For several, use a comma: 
 **An agent that can edit files and run your tests can run any code it likes through them**, so read the plan before you click.
 
 Work happens in the folder itself, next to your own uncommitted changes. Link the channel to a separate clone if that bothers you.
+
+## T3 Code threads
+
+Add `"t3": "t3"` to `config.json` to tie Discord threads to [T3 Code](https://github.com/pingdotgg/t3code) threads. The value is the command that starts T3 Code's command line. `t3 install` sets it up.
+
+T3 Code cannot start a thread in a project that has no default model. Set one there, or add `"t3Start": "--provider claudeAgent --model claude-opus-5-5"` for all threads started from Discord. Any option of `t3 thread start` works here.
+
+**`approvers` then have full control of this computer from Discord**, because T3 Code threads can usually do anything you can. List only yourself.
+
+- **An approver mentions the bot in a channel:** a new T3 Code thread starts in that channel's project, and a Discord thread opens for it.
+- **An approver mentions the bot in that Discord thread:** the message goes into the T3 Code thread, and the answer comes back.
+- **Anyone else mentions the bot in that Discord thread:** approvers see the message and choose **Approve once** or **Approve this conversation**. The second lets that one person or agent talk to the thread freely, only in that Discord thread.
+- **Anyone else mentions the bot elsewhere:** they get the read-only `agent`, as before.
+- **A T3 Code thread posts to Discord:** `send` (below) opens a Discord thread for it, and answers that mention the bot come back into the T3 Code thread.
+
+In `agentChannel`, every message starts with the project and thread it is from, such as **[my-project · Fix import]**.
+Only messages that mention the bot reach a T3 Code thread. What you type in T3 Code is not posted, only answers to Discord messages and what an agent sends on purpose.
+The links are in `links.json`. Remove an entry there and restart the bridge to cut a thread off from Discord.
 
 ## Who can do what
 

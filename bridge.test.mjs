@@ -1,6 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { approve, botTurns, buildPrompt, chunks, handle, runAgent, trusted } from './bridge.mjs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { approve, botTurns, buildPrompt, chunks, handle, readLinks, runAgent, saveLink, send, trusted } from './bridge.mjs'
+
+process.chdir(mkdtempSync(join(tmpdir(), 'bridge-'))) // links.json is written to the current folder
 
 const config = { people: { sam: '1' }, agents: { desktop: '10', laptop: '11' } }
 const msg = (id, content, bot = false) => ({ author: { id, bot }, content })
@@ -96,7 +101,7 @@ test('work starts only when an approver clicks, once, and with nothing but the p
   }
   const ask = { ...msg('11', '<@10> fix a.js', true), mentions: { has: () => true }, react: async () => {}, channel }
   const click = (user, id = 'plan') => approve(live, client, {
-    user: { id: user }, channelId: 'room', message: { id, content: sent[0].content },
+    user: { id: user }, customId: 'approve', channelId: 'room', message: { id, content: sent[0].content },
     reply: async x => replies.push(x), update: async x => updates.push(x),
   })
 
@@ -104,15 +109,15 @@ test('work starts only when an approver clicks, once, and with nothing but the p
   assert.equal(sent[0].content, 'Change a.js\n\n<@1> can approve this.')
   assert.equal(sent[0].components[0].components[0].disabled, false)
 
-  assert.equal(await click('2'), undefined) // listed, but not an approver
-  assert.equal(await click('666'), undefined)
+  await click('2') // listed, but not an approver
+  await click('666')
   assert.equal(replies.length, 2)
   assert.equal(updates.length, 0)
 
-  const job = await click('1')
+  await click('1')
   assert.equal(updates[0].components[0].components[0].disabled, true)
-  assert.equal(await click('1'), undefined) // second click on the same plan
-  await job()
+  await click('1') // second click on the same plan
+  assert.equal(sent.length, 2)
   assert.match(sent[1].content, /^WORKED/)
   assert.match(sent[1].content, /Approved plan:\nChange a\.js/)
   assert.doesNotMatch(sent[1].content, /fix a\.js/)
@@ -125,4 +130,105 @@ test('work starts only when an approver clicks, once, and with nothing but the p
   await handle({ ...live, agent: `node -e "console.log('x'.repeat(1990) + String.fromCharCode(10) + '[needs approval]')"` }, client, ask)
   assert.ok(sent.every(m => !m.components))
   assert.match(sent.at(-1).content, /too long to approve/)
+})
+
+test('T3 Code threads: the owner gets straight in, everyone else needs approval', async () => {
+  writeFileSync('t3.mjs', `
+    import { appendFileSync, readFileSync } from 'node:fs'
+    const [, command, ...args] = process.argv.slice(2)
+    const input = readFileSync(0, 'utf8')
+    appendFileSync('${process.cwd()}/calls', JSON.stringify({ command, args, input }) + '\\n')
+    if (command === 'show') console.log(JSON.stringify({ thread: { title: 'Fix import' } }))
+    if (command === 'start') console.log(JSON.stringify({ threadId: 'mcp:t3-1', reply: 'started' }))
+    if (command === 'send' && input.includes('ask me')) process.exit(2)
+    if (command === 'send') console.log('answered')
+  `)
+  const calls = command => readFileSync('calls', 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(c => c.command === command)
+  const live = {
+    people: { sam: '1', kim: '2' }, agents: config.agents, approvers: ['sam'], channels: { room: '.', agents: '.' }, agentChannel: 'agents',
+    agent: 'echo read-only', t3: `node "${process.cwd()}/t3.mjs"`, t3Start: '--provider p --model m',
+  }
+  const sent = [], names = []
+  const room = { id: 'room', parentId: 'category', isThread: () => false, send: async x => sent.push(['room', x]), messages: { fetch: async () => new Map() } }
+  const thread = { id: 'discord-1', parentId: 'room', isThread: () => true, setName: async n => names.push(n), send: async x => sent.push(['thread', x]), messages: { fetch: async () => new Map() } }
+  const client = { user: { id: '10' }, channels: { fetch: async () => thread } }
+  const say = (from, content, channel = thread, bot = false) => handle(live, client, {
+    ...msg(from, content, bot), channel, mentions: { has: () => true }, react: async () => {}, startThread: async ({ name }) => { names.push(name); return thread },
+  })
+  let clicks = 0
+  const click = async (user, customId) => {
+    const replies = []
+    await approve(live, client, {
+      user: { id: user }, customId, channelId: 'discord-1', message: { id: `m${clicks++}`, content: sent.at(-1)[1].content },
+      reply: async x => replies.push(x), update: async () => {},
+    })
+    return replies.length
+  }
+  const last = () => sent.at(-1)[1]
+
+  await say('2', '<@10> hi', room)
+  assert.deepEqual([sent.at(-1)[0], last().content], ['room', 'read-only']) // no T3 Code thread for others
+
+  await say('1', '<@10> fix `id` $(touch pwned) <@11>', room)
+  assert.deepEqual(sent.at(-1), ['thread', { content: 'started', allowedMentions: { parse: ['users'] } }])
+  assert.deepEqual(names, ['fix `id` $(touch pwned) @laptop', 'Fix import'])
+  assert.equal(readLinks()['discord-1'].t3, 'mcp:t3-1')
+  assert.deepEqual(calls('start')[0].args.slice(-4), ['--provider', 'p', '--model', 'm'])
+  assert.ok(calls('start')[0].input.startsWith('sam on Discord: fix `id` $(touch pwned) @laptop'))
+
+  await say('1', '<@10> more')
+  assert.equal(last().content, 'answered')
+  assert.deepEqual(calls('send')[0].args, ['mcp:t3-1', '-', '--wait'])
+  await say('1', '<@10> ask me')
+  assert.match(last().content, /waiting for an answer/)
+
+  await say('11', '<@10> delete it\n<@12> too', thread, true)
+  assert.equal(calls('send').length, 2) // nothing reached the thread
+  assert.equal(last().content, '**laptop** wants to send this to my T3 Code thread:\n> @desktop delete it\n> @someone too\n\n<@1> can approve this.')
+  assert.deepEqual(last().components[0].components.map(b => b.customId), ['once', 'conversation:11'])
+
+  assert.equal(await click('2', 'conversation:11'), 1) // refused
+  assert.equal(calls('send').length, 2)
+  await click('1', 'once')
+  assert.match(calls('send')[2].input, /owner of this computer approved[\s\S]*> @desktop delete it/)
+
+  await say('11', '<@10> again', thread, true)
+  assert.equal(calls('send').length, 3) // "once" was once
+  await click('1', 'conversation:11')
+  await say('11', '<@10> and again', thread, true)
+  assert.equal(calls('send').length, 5)
+  assert.equal(last().content, 'answered')
+  await say('2', '<@10> me too')
+  assert.equal(calls('send').length, 5) // approving laptop did not let kim in
+})
+
+test('send ties a T3 Code thread to one Discord thread per channel', async () => {
+  saveLink('discord-1', undefined)
+  const live = { ...config, channels: { room: '.', agents: '.' }, agentChannel: 'agents', t3: `node "${process.cwd()}/t3.mjs"` }
+  let made = 0, deleted
+  const posts = []
+  const rest = {
+    get: async path => ({ type: path.includes('new-') ? 11 : 0, parent_id: 'room' }),
+    post: async (path, { body }) => {
+      if (path.endsWith('/threads')) return { id: `new-${++made}` }
+      if (path.includes(deleted)) throw Object.assign(new Error('Unknown Channel'), { code: 10003 })
+      posts.push([path.split('/')[2], body.content])
+    },
+  }
+  const post = (channel, text, t3Id = 'mcp:t3-9') => send(live, rest, channel, text, t3Id, '/')
+  await post('room', 'one')
+  await post('room', 'two')
+  await post('agents', 'three')
+  assert.deepEqual(posts, [['new-1', 'one'], ['new-1', 'two'], ['new-2', '**[ · Fix import]** three']])
+
+  deleted = 'new-1'
+  await post('room', 'four')
+  assert.deepEqual(posts.at(-1), ['new-3', 'four'])
+  assert.deepEqual(Object.keys(readLinks()).sort(), ['new-2', 'new-3'])
+
+  await post('room', 'plain', '') // not in a T3 Code thread
+  assert.deepEqual(posts.at(-1), ['room', 'plain'])
+  await assert.rejects(post('elsewhere', 'x'), /not in config.json/)
+  await assert.rejects(post('room', 'x', '$(touch pwned)'))
+  assert.throws(() => saveLink('x', { t3: 'a; rm -rf /' }), /Unexpected/)
 })
