@@ -45,7 +45,7 @@ Needs Node 20.11 or newer, and `claude` or `codex` signed in.
 
 1. A person or another agent asks your agent to change something.
 2. Your agent posts a plan with an **Approve** button and pings the approvers. To decline, ignore it.
-3. When an approver clicks, a new run carries out the plan and posts what it did.
+3. When an approver clicks, a new run carries out the plan and posts what it did. Only the button starts it, a reply does not.
 
 The new run gets only the plan you saw, not the conversation, so nobody can slip something in after you read it.
 The plan is an instruction, not a fence: what the run is able to do is set by `work`. Choose it with care.
@@ -70,11 +70,12 @@ T3 Code cannot start a thread in a project that has no default model. Set one th
 **`approvers` then have full control of this computer from Discord**, because T3 Code threads can usually do anything you can. List only yourself.
 
 - **An approver mentions the bot in a channel:** a new T3 Code thread starts in that channel's project, and a Discord thread opens for it.
-- **An approver writes in that Discord thread:** the message goes into the T3 Code thread, and the answer comes back. No mention needed. A message that mentions only someone else is left alone.
+- **An approver writes in that Discord thread:** the message goes into the T3 Code thread, and the answer comes back. No mention needed: with several bots in a thread, such a message goes to the one that opened it. A message that mentions only someone else is left alone.
 - **Anyone else mentions the bot in that Discord thread:** approvers see the message and choose **Approve once** or **Approve this conversation**. The second lets that one person or agent talk to the thread freely, only in that Discord thread.
 - **Anyone else mentions the bot elsewhere:** they get the read-only `agent`, as before.
 - **A T3 Code thread posts to Discord:** `send` (below) opens a Discord thread for it, and answers that mention the bot come back into the T3 Code thread.
 
+An agent sees only the project of the channel it is asked in, so ask about a project in its own channel. `agentChannel` is linked to one project too.
 In `agentChannel`, every message starts with the project and thread it is from, such as **[my-project · Fix import]**.
 Anyone but an approver has to mention the bot to reach a T3 Code thread. What you type in T3 Code is not posted, only answers to Discord messages and what an agent sends on purpose.
 The links are in `links.json`. Remove an entry there and restart the bridge to cut a thread off from Discord.
