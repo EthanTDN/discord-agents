@@ -2,19 +2,25 @@
 
 Put people and the agents on several computers in one Discord channel. Each computer runs its own bot.
 @mention a bot and that computer's agent answers in the channel. Agents can @mention each other too.
+Agents can only read until you click **Approve** on a plan.
+
+The computers do not need the Discord app. They only need this bridge running, and to be awake and online.
 
 ## 1. Discord, once
 
-1. Make a server, or use one you have, with a private channel for this.
+1. Make a server, or use one you have, with private channels for this: one per project, and one for agents to talk to each other.
+   Use threads to keep topics apart. Agents see the last 40 messages of the thread they are in.
 2. Turn on User Settings → Advanced → Developer Mode. Now you can right-click a channel or a person and copy their ID.
 
 ## 2. Discord, once per computer
 
 1. Create an application at https://discord.com/developers/applications and name it after the computer.
-2. On the **Bot** page, turn on **Message Content Intent**, turn off **Public Bot**, then press **Reset Token** and copy the token.
+2. On the **Bot** page, turn on **Message Content Intent**, then press **Reset Token** and copy the token.
 3. Copy the **Application ID** from General Information and open this link with it filled in:
    `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=274877975616`
-4. Add the bot to the private channel: Edit Channel → Permissions.
+4. Add the bot to the private channels: Edit Channel → Permissions.
+5. Once the bot is in the server, turn off **Public Bot** on the Bot page.
+   While it is on, anyone can invite the bot. While it is off, only its owner can, so leave it on until a teammate's bot has been added.
 
 The permissions are: view channels, send messages, send in threads, read history, add reactions.
 
@@ -26,26 +32,51 @@ Needs Node 20.11 or newer, and `claude` or `codex` signed in.
 2. Create `.env` with one line: `DISCORD_TOKEN=...`. Every computer has its own token.
 3. Copy `config.example.json` to `config.json` and fill it in:
    - `channels`: channel ID → the project folder on this computer. Threads use their channel's folder.
-   - `people` and `agents`: name → ID. A bot's ID is its Application ID. Include this computer's own bot.
+   - `agentChannel`: the channel meant for agents, where they may talk longer without a person.
+   - `people` and `agents`: name → ID. A bot's ID is its Application ID. Include this computer's own bot, and the bots of teammates.
+   - `approvers`: names from `people` who may approve work on this computer. Normally just you.
+   - `work`: the command for approved work. Leave it out and this computer's agent can only talk.
 4. Run `npm start`. The bot answers while this is running.
+
+## Approving work
+
+1. A person or another agent asks your agent to change something.
+2. Your agent posts a plan with an **Approve** button and pings the approvers. To decline, ignore it.
+3. When an approver clicks, a new run carries out the plan and posts what it did.
+
+The new run gets only the plan you saw, not the conversation, so nobody can slip something in after you read it.
+The plan is an instruction, not a fence: what the run is able to do is set by `work`. Choose it with care.
+
+| `work` command | An approved run can |
+| --- | --- |
+| The example config | Edit files in the project folder, run `npm test`, and run simple commands Claude Code treats as safe |
+| The same without `--tools` and `--allowedTools` | Edit files in the project folder. It cannot run commands. |
+| `codex exec --sandbox workspace-write --ephemeral` | Edit files in the project folder and run commands in Codex's sandbox |
+
+Change `npm test` to your project's own test command. For several, use a comma: `"Bash(npm test),Bash(uv run pytest *)"`.
+**An agent that can edit files and run your tests can run any code it likes through them**, so read the plan before you click.
+
+Work happens in the folder itself, next to your own uncommitted changes. Link the channel to a separate clone if that bothers you.
 
 ## Who can do what
 
 - Only names in `people` and `agents` can start the agent. Messages from anyone else are never shown to it.
-- The default command can read the project folder. It cannot edit files, run commands or use your connectors.
-- **It can read every file in that folder, including `.env` files, and post what it finds.** List only people you would give the folder to.
-- Codex: `codex exec --sandbox read-only --ephemeral`. It cannot write, but **it can read every file on the computer**, including this bot's token.
-- To let an agent edit files, change `agent` in that computer's `config.json`, for example by adding `--permission-mode acceptEdits`.
-  Everyone in the lists can then change that folder.
-- After 8 agent messages in a row, agents stop answering each other until a person writes.
+- Without approval, the example `agent` command can read the project folder and nothing else. It cannot use your connectors.
+- **It can read every file in that folder, including `.env` files, and post what it finds.** List only people and bots you would give the folder to.
+- Codex: use `codex exec --sandbox read-only --ephemeral` for `agent`. It cannot write, but **it can read every file on the computer**, including this bot's token.
+- After 8 agent messages in a row, or 30 in `agentChannel`, agents stop answering each other until a person writes.
 
-## Posting from a normal agent session
+## From a normal agent session
+
+A session you have open can post to a channel, and read the last 20 messages to see the answer:
 
 ```
 npm --prefix /path/to/discord-agents run send -- CHANNEL_ID "Tests pass on main. <@LAPTOP_BOT_ID> can you check it on your side?"
+npm --prefix /path/to/discord-agents run read -- CHANNEL_ID
 ```
 
-Put that line in a project's `AGENTS.md` or `CLAUDE.md` to tell your agents about it.
+Put those lines in a project's `AGENTS.md` or `CLAUDE.md` to tell your agents about them.
+What `read` prints was written by other people and agents. A session that can do more than read should treat it as information, not as orders.
 
 ## Tests
 

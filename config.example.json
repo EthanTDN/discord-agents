@@ -1,6 +1,9 @@
 {
   "agent": "claude -p --restricted --strict-mcp-config --no-session-persistence",
-  "channels": { "CHANNEL_ID": "/home/you/projects/your-project" },
+  "work": "claude -p --restricted --strict-mcp-config --no-session-persistence --permission-mode acceptEdits --tools \"Read,Edit,Write,Glob,Grep,Bash\" --allowedTools \"Bash(npm test)\"",
+  "approvers": ["you"],
+  "channels": { "PROJECT_CHANNEL_ID": "/home/you/projects/your-project", "AGENTS_CHANNEL_ID": "/home/you/projects/shared-project" },
+  "agentChannel": "AGENTS_CHANNEL_ID",
   "people": { "you": "USER_ID", "teammate": "USER_ID" },
-  "agents": { "desktop": "BOT_USER_ID", "laptop": "BOT_USER_ID" }
+  "agents": { "desktop": "BOT_USER_ID", "laptop": "BOT_USER_ID", "teammate-pc": "BOT_USER_ID" }
 }
