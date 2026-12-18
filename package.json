@@ -1,0 +1,15 @@
+{
+  "name": "discord-agents",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20.11" },
+  "scripts": {
+    "start": "node --env-file=.env bridge.mjs",
+    "send": "node --env-file=.env bridge.mjs send",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  }
+}

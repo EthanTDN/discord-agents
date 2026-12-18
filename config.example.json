@@ -1,0 +1,6 @@
+{
+  "agent": "claude -p --restricted --strict-mcp-config --no-session-persistence",
+  "channels": { "CHANNEL_ID": "/home/you/projects/your-project" },
+  "people": { "you": "USER_ID", "teammate": "USER_ID" },
+  "agents": { "desktop": "BOT_USER_ID", "laptop": "BOT_USER_ID" }
+}
