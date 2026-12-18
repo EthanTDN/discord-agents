@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { approve, botTurns, buildPrompt, chunks, handle, readLinks, runAgent, saveLink, send, trusted } from './bridge.mjs'
+import { approve, botTurns, buildPrompt, chunks, handle, pickModel, pickProblem, readLinks, runAgent, saveLink, send, trusted } from './bridge.mjs'
 
 process.chdir(mkdtempSync(join(tmpdir(), 'bridge-'))) // links.json is written to the current folder
 
@@ -31,6 +31,26 @@ test('the agent gets the prompt on stdin and never sees the token', async () => 
   process.env.DISCORD_TOKEN = 'secret-token'
   const script = `process.stdin.on('data', d => process.stdout.write(d + '|' + process.env.DISCORD_TOKEN))`
   assert.equal(await runAgent(`node -e "${script}"`, '.', '$(whoami) `id`'), '$(whoami) `id`|undefined')
+})
+
+// README.md gives agy its prompt this way, because agy takes it as an argument and not on stdin
+test('"$(cat)" passes the prompt as one argument that the shell never runs', { skip: process.platform === 'win32' }, async () => {
+  const prompt = 'a $(id) `id` "q" \'s\'; touch injected && $HOME\nline two'
+  assert.equal(await runAgent(`exec node -e 'process.stdout.write(process.argv[1])' "$(cat)"`, '.', prompt), prompt)
+})
+
+test('a prompt passed as one argument keeps the newest complete messages that fit', async () => {
+  const agent = `exec node -e 'process.stdout.write(process.argv[1])' "$(cat)"`
+  const history = Array.from({ length: 40 }, (_, i) => msg('1', `${i} ${'界'.repeat(1200)}`))
+  const ask = msg('1', '<@10> summarize these')
+  const prompt = buildPrompt({ ...config, agent }, '10', 'c1', history, ask)
+  const first = history.findIndex(m => prompt.includes(`[sam] ${m.content}`))
+  assert.ok(first > 0)
+  assert.ok(Buffer.byteLength(prompt) < 128 * 1024)
+  assert.equal(prompt, buildPrompt(config, '10', 'c1', history.slice(first), ask))
+  const oneMore = buildPrompt(config, '10', 'c1', history.slice(first - 1), ask)
+  assert.ok(Buffer.byteLength(oneMore) >= 128 * 1024)
+  if (process.platform !== 'win32') assert.equal(await runAgent(agent, '.', prompt), prompt)
 })
 
 test('a failing, silent or stuck agent is an error, not an empty message', async () => {
@@ -224,6 +244,43 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   await say('11', 'laptop just types', thread, true) // approved, but still has to mention
   assert.equal(calls('send').length, 7)
   assert.equal(sent.length, before + 1)
+})
+
+test('a model name and effort at the start of a message choose what a new thread runs on', () => {
+  const models = {
+    'gemini hydrogen': { start: '--provider g --model hydrogen', effort: 'thought_level' },
+    'claude opus 5': { start: '--provider c --model opus-5', effort: 'effort' },
+    'claude opus 5.5': { start: '--provider c --model opus-5-5', effort: 'effort' },
+    'gpt 6.3 astra': { start: '--provider x --model astra', effort: 'reasoningEffort' },
+    'claude haiku 4.5': { start: '--provider c --model haiku' },
+  }
+  const pick = text => pickModel({ models, t3Start: '--default' }, text)
+  assert.deepEqual(pick('Gemini Hydrogen Extra fix the bug'), { text: 'fix the bug', options: '--provider g --model hydrogen --option thought_level=xhigh', picked: 'gemini hydrogen xhigh' })
+  assert.deepEqual(pick('Claude Opus 5.5 high'), { text: '', options: '--provider c --model opus-5-5 --option effort=high', picked: 'claude opus 5.5 high' })
+  assert.deepEqual(pick('claude opus 5 extra high\nfix it'), { text: 'fix it', options: '--provider c --model opus-5 --option effort=xhigh', picked: 'claude opus 5 xhigh' })
+  assert.deepEqual(pick('GPT-6.3-Astra highlight the bug'), { text: 'highlight the bug', options: '--provider x --model astra', picked: 'gpt 6.3 astra' })
+  assert.deepEqual(pick('Claude Haiku 4.5 low on disk?'), { text: 'low on disk?', options: '--provider c --model haiku', picked: 'claude haiku 4.5' })
+  // anything else is an ordinary message, and its text never becomes an option
+  for (const text of ['gemini hydrogenated oils', 'fix gemini hydrogen', 'hi $(id) --model x']) assert.deepEqual(pick(text), { text, options: '--default' })
+  assert.equal(pick('gemini hydrogen $(id) --model x').options, '--provider g --model hydrogen')
+  assert.deepEqual(pickModel({}, 'hi'), { text: 'hi', options: '' })
+})
+
+test('hyphenated model keys match both spaces and hyphens and keep their configured label', () => {
+  const models = { 'GPT-6.3-Astra': { start: '--model astra', effort: 'reasoningEffort' } }
+  for (const name of ['GPT-6.3-Astra', 'gpt 6.3 astra']) {
+    assert.deepEqual(pickModel({ models }, `${name} high fix foo-bar`), {
+      text: 'fix foo-bar', options: '--model astra --option reasoningEffort=high', picked: 'GPT-6.3-Astra high',
+    })
+  }
+})
+
+test('a model or effort T3 Code does not have gets its own message', () => {
+  const said = text => pickProblem('gemini hydrogen max', new Error(`exit code 1: ${text}`))
+  assert.match(said('Model gemini-4-hydrogen on provider antigravity_2 rejected options: Option thought_level must be one of: low, medium, high, xhigh.'), /effort can be: low, medium, high, xhigh\. Mention/)
+  assert.match(said('Model gemini-4-carbon is not advertised by provider antigravity_2. Advertised models: gemini-helium.'), /cannot use that model right now/)
+  assert.equal(said('ENOENT /home/sam/.secret'), undefined) // anything else stays in the log
+  assert.equal(pickProblem(undefined, new Error('Option x must be one of: a.')), undefined)
 })
 
 test('send ties a T3 Code thread to one Discord thread per channel', async () => {

@@ -6,6 +6,7 @@ import { ButtonStyle, ChannelType, Client, ComponentType, GatewayIntentBits, Mes
 
 const MAX_BOT_TURNS = 8 // agents may exchange this many messages before a person has to speak
 const MAX_BOT_TURNS_AGENT_CHANNEL = 30 // the same, in the channel meant for agents
+const MAX_ARG_BYTES = 128 * 1024 - 1 // Linux with 4 KiB pages, leaving room for the terminating NUL
 const TIMEOUT_MS = 15 * 60_000
 const T3_TIMEOUT_MS = 12 * 60 * 60_000 // a T3 Code thread can work for hours, or wait behind its own queue
 const allowedMentions = { parse: ['users'] } // an agent can never ping @everyone or a role
@@ -44,17 +45,26 @@ You can only read here. When someone asks for work that changes files or runs co
 - End with a last line that says only [needs approval]. A person then gets a button under the plan. Only that button starts the work, a reply does not.
 `
 
-export const buildPrompt = (config, selfId, channelId, messages, trigger) => `${intro(config, selfId)}
+export function buildPrompt(config, selfId, channelId, messages, trigger) {
+  const header = `${intro(config, selfId)}
 
 You see only the project of the channel you are asked in:
 ${projects(config, channelId)}
 When asked about another project in this list, say that it has to be asked in that project's channel, and write the channel as <#id>.
 ${config.work ? askFirst(config) : ''}
-Recent messages, oldest first:
-${messages.map(m => line(config, m)).join('\n')}
-
-Answer this message:
-${line(config, trigger)}`
+Recent messages, oldest first:\n`
+  const question = `\n\nAnswer this message:\n${line(config, trigger)}`
+  const history = messages.map(m => line(config, m))
+  // The agy command puts the entire prompt in one argument. Drop only whole messages, oldest first.
+  if (config.agent?.includes('$(cat)')) {
+    const budget = MAX_ARG_BYTES - Buffer.byteLength(header) - Buffer.byteLength(question)
+    let bytes = Buffer.byteLength(history.join('\n'))
+    while (history.length && bytes > budget) {
+      bytes -= Buffer.byteLength(history.shift()) + 1 // message and its newline
+    }
+  }
+  return header + history.join('\n') + question
+}
 
 // Nothing but the approved text goes in, so later or edited messages cannot change what was approved.
 export const workPrompt = (config, selfId, plan) => `${intro(config, selfId)}
@@ -173,28 +183,53 @@ async function toThread(config, channel, input) {
   await post(channel, await t3(config, `send ${link.t3} - --wait`, input).catch(t3Problem), link.label)
 }
 
+// "Gemini Hydrogen extra fix it": a name from "models" in the config, then maybe an effort, choose what a new thread runs on.
+// Only words from the config and this list reach the command line.
+const EFFORT = /^\s+(low|medium|high|xhigh|extra(?: high)?|max)(?=\s|$)/i
+const modelName = name => name.toLowerCase().replaceAll('-', ' ') // people copy "GPT-6.3-Astra" from T3 Code
+export function pickModel(config, text) {
+  const name = Object.keys(config.models ?? {}).sort((a, b) => b.length - a.length)
+    .find(n => modelName(text.slice(0, n.length)) === modelName(n) && /^(\s|$)/.test(text.slice(n.length)))
+  if (!name) return { text, options: config.t3Start ?? '' }
+  const { start, effort } = config.models[name]
+  const rest = text.slice(name.length)
+  const found = effort && rest.match(EFFORT)
+  if (!found) return { text: rest.trim(), options: start, picked: name }
+  const level = found[1].toLowerCase().replace(/^extra.*/, 'xhigh')
+  return { text: rest.slice(found[0].length).trim(), options: `${start} --option ${effort}=${level}`, picked: `${name} ${level}` }
+}
+
+// T3 Code refuses a model or effort it does not have before a thread starts. Its sentence lists only efforts, so that part is safe to post.
+export function pickProblem(picked, e) {
+  const retry = 'Mention me here again with another choice.'
+  const efforts = picked && e.message.match(/Option \S+ must be one of: ([^.\n]+)\./)?.[1]
+  if (efforts) return `⚠️ Not started. This model's effort can be: ${efforts}. ${retry}`
+  if (picked && e.message.includes('is not advertised by provider')) return `⚠️ Not started. This computer cannot use that model right now. ${retry}`
+}
+
 const starting = new Map() // Discord thread ID -> its T3 Code thread being started
 
 async function startThread(config, selfId, msg) {
   const cwd = folder(config, msg.channel)
-  const text = plain(config, msg, selfId).trim()
+  const { text, options, picked } = pickModel(config, plain(config, msg, selfId).trim())
   const channel = msg.channel.isThread() ? msg.channel : await msg.startThread({ name: text.replace(/\s+/g, ' ').slice(0, 90) || 'New thread' })
   const job = (async () => {
     let out, answer
     try {
-      out = await t3(config, `start . - --generate-title --wait --json ${config.t3Start ?? ''}`, forThread(config, selfId, channel.id, `${nameOf(config, msg.author.id)} on Discord: ${text}`), cwd)
+      out = await t3(config, `start . - --generate-title --wait --json ${options}`, forThread(config, selfId, channel.id, `${nameOf(config, msg.author.id)} on Discord: ${text}`), cwd)
     } catch (e) {
       out = e.out
-      answer = t3Problem(e)
+      answer = pickProblem(picked, e) ?? t3Problem(e)
     }
     const { threadId, reply } = out ? JSON.parse(out) : {}
-    let about = {}
+    let label = picked // a chosen model shows on every answer, so a wrong match is seen at once
     if (threadId) {
-      about = await describe(config, threadId, channel.parentId, cwd)
-      saveLink(channel.id, { ...readLinks()[channel.id], t3: threadId, channel: channel.parentId, label: about.label })
+      const about = await describe(config, threadId, channel.parentId, cwd)
+      label = [about.label, picked].filter(Boolean).join(' · ') || undefined
+      saveLink(channel.id, { ...readLinks()[channel.id], t3: threadId, channel: channel.parentId, label })
       if (channel !== msg.channel) await channel.setName(about.title.slice(0, 100)).catch(() => {}) // only cosmetic
     }
-    await post(channel, answer ?? (reply || 'Done. The thread had nothing to add.'), about.label)
+    await post(channel, answer ?? (reply || 'Done. The thread had nothing to add.'), label)
   })()
   starting.set(channel.id, job)
   await job.finally(() => starting.delete(channel.id))
