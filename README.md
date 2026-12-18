@@ -16,6 +16,7 @@ The computers do not need the Discord app. They only need this bridge running, a
 ## 2. Discord, once per computer
 
 1. Create an application at https://discord.com/developers/applications and name it after the computer.
+   On the **Installation** page, tick **Guild Install**. Without it, the invite link says "Installation type not supported for this application".
 2. On the **Bot** page, turn on **Message Content Intent**, then press **Reset Token** and copy the token.
 3. Copy the **Application ID** from General Information and open this link with it filled in:
    `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot&permissions=309237713984`

@@ -31,7 +31,7 @@ Your final answer is posted to the channel as is. Keep it under 1800 characters,
 
 Who is here:
 ${roster(config)}
-Writing an agent's <@id> makes it run and answer you. Do that only when you need something from it, never to say thanks or goodbye.`
+Writing an agent's <@id> makes it run and answer you. If an agent asked you something, start your answer with its <@id>, or it will not see it. Otherwise do that only when you need something from it, never to say thanks or goodbye.`
 
 const askFirst = `
 You can only read here. When someone asks for work that changes files or runs commands, do not try it. Answer with a plan instead:
@@ -145,7 +145,7 @@ const forThread = (config, selfId, channelId, text) => `${text}
 This came from Discord, where you are "${nameOf(config, selfId)}". Your final answer is posted there as is. Keep it under 1800 characters, and write file paths relative to the project folder. If you need to ask something, ask it in your final answer, not with a question tool.
 Who is there:
 ${roster(config)}
-Writing an agent's <@id> in your answer makes it run and answer you. Do that only when you need something from it, never to say thanks or goodbye.
+Writing an agent's <@id> in your answer makes it run and answer you. If an agent asked you something, start your answer with its <@id>, or it will not see it. Otherwise do that only when you need something from it, never to say thanks or goodbye.
 To post something before you finish: npm --prefix "${import.meta.dirname}" run -s send -- ${channelId} "message"`
 
 // T3 Code queues messages for a busy thread itself, so nothing here waits in the bridge's queue.
