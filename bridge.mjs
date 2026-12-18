@@ -151,7 +151,8 @@ const plain = (config, text) => text.replace(/<@[!&]?(\d+)>/g, (_, id) => `@${na
 const forThread = (config, selfId, channelId, text) => `${text}
 
 ---
-This came from Discord, where you are "${nameOf(config, selfId)}". Your final answer is posted there as is. Keep it under 1800 characters, and write file paths relative to the project folder. If you need to ask something, ask it in your final answer, not with a question tool.
+This came from Discord, where you are "${nameOf(config, selfId)}". Your final answer is posted as is, and only in the Discord thread this message came from. Keep it under 1800 characters, and write file paths relative to the project folder. If you need to ask something, ask it in your final answer, not with a question tool.
+If this is about something you were asked in another Discord thread, the people there do not see your final answer. Before you finish, post the result there too, with the last command below and that thread's ID.
 Who is there:
 ${roster(config)}
 Writing an agent's <@id> in your answer makes it run and answer you. If an agent asked you something, start your answer with its <@id>, or it will not see it. Otherwise do that only when you need something from it, never to say thanks or goodbye.
