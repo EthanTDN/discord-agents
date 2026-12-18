@@ -6,6 +6,7 @@ import { ButtonStyle, ChannelType, Client, ComponentType, GatewayIntentBits, Mes
 
 const MAX_BOT_TURNS = 8 // agents may exchange this many messages before a person has to speak
 const MAX_BOT_TURNS_AGENT_CHANNEL = 30 // the same, in the channel meant for agents
+const MAX_ARG_BYTES = 128 * 1024 - 1 // Linux with 4 KiB pages, leaving room for the terminating NUL
 const TIMEOUT_MS = 15 * 60_000
 const T3_TIMEOUT_MS = 12 * 60 * 60_000 // a T3 Code thread can work for hours, or wait behind its own queue
 const allowedMentions = { parse: ['users'] } // an agent can never ping @everyone or a role
@@ -44,17 +45,26 @@ You can only read here. When someone asks for work that changes files or runs co
 - End with a last line that says only [needs approval]. A person then gets a button under the plan. Only that button starts the work, a reply does not.
 `
 
-export const buildPrompt = (config, selfId, channelId, messages, trigger) => `${intro(config, selfId)}
+export function buildPrompt(config, selfId, channelId, messages, trigger) {
+  const header = `${intro(config, selfId)}
 
 You see only the project of the channel you are asked in:
 ${projects(config, channelId)}
 When asked about another project in this list, say that it has to be asked in that project's channel, and write the channel as <#id>.
 ${config.work ? askFirst(config) : ''}
-Recent messages, oldest first:
-${messages.map(m => line(config, m)).join('\n')}
-
-Answer this message:
-${line(config, trigger)}`
+Recent messages, oldest first:\n`
+  const question = `\n\nAnswer this message:\n${line(config, trigger)}`
+  const history = messages.map(m => line(config, m))
+  // The agy command puts the entire prompt in one argument. Drop only whole messages, oldest first.
+  if (config.agent?.includes('$(cat)')) {
+    const budget = MAX_ARG_BYTES - Buffer.byteLength(header) - Buffer.byteLength(question)
+    let bytes = Buffer.byteLength(history.join('\n'))
+    while (history.length && bytes > budget) {
+      bytes -= Buffer.byteLength(history.shift()) + 1 // message and its newline
+    }
+  }
+  return header + history.join('\n') + question
+}
 
 // Nothing but the approved text goes in, so later or edited messages cannot change what was approved.
 export const workPrompt = (config, selfId, plan) => `${intro(config, selfId)}
@@ -176,10 +186,10 @@ async function toThread(config, channel, input) {
 // "Gemini Hydrogen extra fix it": a name from "models" in the config, then maybe an effort, choose what a new thread runs on.
 // Only words from the config and this list reach the command line.
 const EFFORT = /^\s+(low|medium|high|xhigh|extra(?: high)?|max)(?=\s|$)/i
+const modelName = name => name.toLowerCase().replaceAll('-', ' ') // people copy "GPT-6.3-Astra" from T3 Code
 export function pickModel(config, text) {
-  const typed = text.toLowerCase().replaceAll('-', ' ') // people copy "GPT-6.3-Astra" from T3 Code
   const name = Object.keys(config.models ?? {}).sort((a, b) => b.length - a.length)
-    .find(n => typed.startsWith(n) && /^(\s|$)/.test(typed.slice(n.length)))
+    .find(n => modelName(text.slice(0, n.length)) === modelName(n) && /^(\s|$)/.test(text.slice(n.length)))
   if (!name) return { text, options: config.t3Start ?? '' }
   const { start, effort } = config.models[name]
   const rest = text.slice(name.length)
