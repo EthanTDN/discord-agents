@@ -146,7 +146,11 @@ async function describe(config, t3Id, channelId, cwd) {
 }
 
 // Agents' <@id>s become plain names, so repeating someone's message never sets off another agent.
-const plain = (config, text) => text.replace(/<@[!&]?(\d+)>/g, (_, id) => `@${nameOf(config, id) ?? 'someone'}`)
+// A mention of the role Discord makes for each bot counts as that bot. `skip` is left out.
+const plain = (config, msg, skip) => msg.content.replace(/<@[!&]?(\d+)>/g, (_, mentioned) => {
+  const id = msg.mentions.roles.get(mentioned)?.tags?.botId ?? mentioned
+  return id === skip ? '' : `@${nameOf(config, id) ?? 'someone'}`
+})
 
 const forThread = (config, selfId, channelId, text) => `${text}
 
@@ -173,7 +177,7 @@ const starting = new Map() // Discord thread ID -> its T3 Code thread being star
 
 async function startThread(config, selfId, msg) {
   const cwd = folder(config, msg.channel)
-  const text = plain(config, msg.content.replaceAll(`<@${selfId}>`, '')).trim()
+  const text = plain(config, msg, selfId).trim()
   const channel = msg.channel.isThread() ? msg.channel : await msg.startThread({ name: text.replace(/\s+/g, ' ').slice(0, 90) || 'New thread' })
   const job = (async () => {
     let out, answer
@@ -233,7 +237,7 @@ export async function handle(config, client, msg, enqueue = job => job()) {
     }
     if (tooManyTurns(config, msg, await recent(config, channel))) return
     seen(msg)
-    const text = plain(config, msg.content)
+    const text = plain(config, msg)
     await starting.get(channel.id)?.catch(() => {})
     if (approverName(config, author.id)) return toThread(config, channel, forThread(config, selfId, channel.id, `${name} on Discord: ${text}`))
     if (readLinks()[channel.id]?.open?.includes(author.id)) {

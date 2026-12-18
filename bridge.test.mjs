@@ -155,7 +155,8 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   const client = { user: { id: '10' }, channels: { fetch: async () => thread } }
   const say = (from, content, channel = thread, bot = false, system = false) => handle(live, client, {
     ...msg(from, content, bot), channel, system,
-    mentions: { has: () => content.includes('<@10>'), users: new Set(content.match(/<@\d+>/g)), roles: new Set(content.match(/<@&\d+>/g)), everyone: content.includes('@everyone') }, react: async () => {}, startThread: async ({ name }) => { names.push(name); return thread },
+    // role 90 is the one Discord made for bot 10
+    mentions: { has: () => /<@(10|&90)>/.test(content), users: new Set(content.match(/<@\d+>/g)), roles: new Map([...content.matchAll(/<@&(\d+)>/g)].map(([, id]) => [id, { tags: id === '90' ? { botId: '10' } : null }])), everyone: content.includes('@everyone') }, react: async () => {}, startThread: async ({ name }) => { names.push(name); return thread },
   })
   let clicks = 0
   const click = async (user, customId) => {
@@ -171,15 +172,16 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   await say('2', '<@10> hi', room)
   assert.deepEqual([sent.at(-1)[0], last().content], ['room', 'read-only']) // no T3 Code thread for others
 
-  await say('1', '<@10> fix `id` $(touch pwned) <@11>', room)
+  await say('1', '<@10> <@&90> fix `id` $(touch pwned) <@11>', room)
   assert.deepEqual(sent.at(-1), ['thread', { content: 'started', allowedMentions: { parse: ['users'] } }])
   assert.deepEqual(names, ['fix `id` $(touch pwned) @laptop', 'Fix import'])
   assert.equal(readLinks()['discord-1'].t3, 'mcp:t3-1')
   assert.deepEqual(calls('start')[0].args.slice(-4), ['--provider', 'p', '--model', 'm'])
   assert.ok(calls('start')[0].input.startsWith('sam on Discord: fix `id` $(touch pwned) @laptop'))
 
-  await say('1', '<@10> more')
+  await say('1', '<@&90> more <@&77>')
   assert.equal(last().content, 'answered')
+  assert.ok(calls('send')[0].input.startsWith('sam on Discord: @desktop more @someone\n'))
   assert.deepEqual(calls('send')[0].args, ['mcp:t3-1', '-', '--wait'])
   await say('1', '<@10> ask me')
   assert.match(last().content, /waiting for an answer/)
