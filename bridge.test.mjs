@@ -152,8 +152,9 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   const room = { id: 'room', parentId: 'category', isThread: () => false, send: async x => sent.push(['room', x]), messages: { fetch: async () => new Map() } }
   const thread = { id: 'discord-1', parentId: 'room', isThread: () => true, setName: async n => names.push(n), send: async x => sent.push(['thread', x]), messages: { fetch: async () => new Map() } }
   const client = { user: { id: '10' }, channels: { fetch: async () => thread } }
-  const say = (from, content, channel = thread, bot = false) => handle(live, client, {
-    ...msg(from, content, bot), channel, mentions: { has: () => true }, react: async () => {}, startThread: async ({ name }) => { names.push(name); return thread },
+  const say = (from, content, channel = thread, bot = false, system = false) => handle(live, client, {
+    ...msg(from, content, bot), channel, system,
+    mentions: { has: () => content.includes('<@10>'), users: new Set(content.match(/<@\d+>/g)), roles: new Set(content.match(/<@&\d+>/g)), everyone: content.includes('@everyone') }, react: async () => {}, startThread: async ({ name }) => { names.push(name); return thread },
   })
   let clicks = 0
   const click = async (user, customId) => {
@@ -200,6 +201,20 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   assert.equal(last().content, 'answered')
   await say('2', '<@10> me too')
   assert.equal(calls('send').length, 5) // approving laptop did not let kim in
+
+  await say('1', 'no mention needed')
+  assert.equal(calls('send').length, 6)
+  const before = sent.length
+  await say('1', '<@11> this is for laptop')
+  await say('1', '<@&77> this is for a role')
+  await say('1', '@everyone look')
+  await say('1', 'New thread name', thread, false, true) // the notice Discord posts for a rename
+  await say('1', '') // only a picture
+  await say('1', 'hello', room) // not a linked thread
+  await say('2', 'kim just types')
+  await say('11', 'laptop just types', thread, true) // approved, but still has to mention
+  assert.equal(calls('send').length, 6)
+  assert.equal(sent.length, before)
 })
 
 test('send ties a T3 Code thread to one Discord thread per channel', async () => {

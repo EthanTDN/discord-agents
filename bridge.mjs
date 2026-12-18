@@ -200,12 +200,16 @@ export async function handle(config, client, msg, enqueue = job => job()) {
   const { id: selfId } = client.user
   const { channel, author } = msg
   if (author.id === selfId) return
-  // has() also accepts the bot's role: Discord makes one with the same name, and people pick it by accident
-  if (!msg.mentions.has(client.user, { ignoreEveryone: true })) return
   const name = nameOf(config, author.id)
   if (!name || !folder(config, channel)) return
 
   const linked = starting.has(channel.id) || readLinks()[channel.id]
+  const { users, roles, everyone } = msg.mentions
+  // In a linked thread an approver can just type, unless it is for someone else or a notice such as a rename
+  const justTyped = config.t3 && linked && approverName(config, author.id) && msg.content && !msg.system && !users.size && !roles.size && !everyone
+  // has() also accepts the bot's role: Discord makes one with the same name, and people pick it by accident
+  if (!justTyped && !msg.mentions.has(client.user, { ignoreEveryone: true })) return
+
   if (config.t3 && (linked || approverName(config, author.id))) {
     if (!linked) {
       seen(msg)
