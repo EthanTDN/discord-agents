@@ -28,7 +28,7 @@ The permissions are: view channels, send messages, open threads, send in threads
 
 ## 3. On each computer
 
-Needs Node 20.11 or newer, and `claude` or `codex` signed in.
+Needs Node 20.11 or newer, and `claude`, `codex` or `agy` signed in. For `agy`, see [Gemini with Antigravity](#gemini-with-antigravity).
 
 1. Run `git clone https://github.com/EthanTDN/discord-agents.git`, then `npm install` inside it.
 2. Create `.env` with one line: `DISCORD_TOKEN=...`. Every computer has its own token.
@@ -90,6 +90,7 @@ The plan is an instruction, not a fence: what the run is able to do is set by `w
 | The example config | Edit files in the project folder, run `npm test`, and run simple commands Claude Code treats as safe |
 | The same without `--tools` and `--allowedTools` | Edit files in the project folder. It cannot run commands. |
 | `codex exec --sandbox workspace-write --ephemeral` | Edit files in the project folder and run commands in Codex's sandbox |
+| The `work` command under [Gemini with Antigravity](#gemini-with-antigravity) | Edit files in the project folder and run commands in Antigravity's sandbox, which has no network |
 
 Change `npm test` to your project's own test command. For several, use a comma: `"Bash(npm test),Bash(uv run pytest *)"`.
 **An agent that can edit files and run your tests can run any code it likes through them**, so read the plan before you click.
@@ -100,7 +101,19 @@ Work happens in the folder itself, next to your own uncommitted changes. Link th
 
 Add `"t3": "t3"` to `config.json` to tie Discord threads to [T3 Code](https://github.com/pingdotgg/t3code) threads. The value is the command that starts T3 Code's command line. `t3 install` sets it up.
 
-T3 Code cannot start a thread in a project that has no default model. Set one there, or add `"t3Start": "--provider claudeAgent --model claude-opus-5-5"` for all threads started from Discord. Any option of `t3 thread start` works here.
+T3 Code cannot start a thread in a project that has no default model. Set one there, or add `"t3Start": "--provider claudeAgent --model claude-opus-5-5"` for all threads started from Discord. Any option of `t3 thread start` works here, also another provider such as [Antigravity](#gemini-with-antigravity).
+
+To choose the model in the message, list the ones you want under `models`. The name is what you type, in lower case. `effort` is that provider's name for the effort option; leave it out for a model without one.
+
+```json
+"models": {
+  "gemini hydrogen": { "start": "--provider antigravity --model gemini-4-hydrogen", "effort": "thought_level" },
+  "claude opus 5.5": { "start": "--provider claudeAgent --model claude-opus-5-5", "effort": "effort" },
+  "gpt 6.3 astra": { "start": "--provider codex --model gpt-6.3-astra", "effort": "reasoningEffort" }
+}
+```
+
+Then `@bot Gemini Hydrogen extra fix the login bug` starts that thread on Gemini Hydrogen with extra-high effort, and its answers start with **[gemini hydrogen xhigh]**. Upper case and hyphens do not matter. The effort is optional: `low`, `medium`, `high`, `xhigh` or `extra`, or `max`. Without a model name the thread uses `t3Start`. The choice is made when the thread starts, and later messages in it stay on that model. If the model does not have that effort, or this computer cannot use the model, the bot says so and nothing starts.
 
 **`approvers` then have full control of this computer from Discord**, because T3 Code threads can usually do anything you can. List only yourself.
 
@@ -115,12 +128,33 @@ In `agentChannel`, every message starts with the project and thread it is from, 
 Anyone but an approver has to mention the bot to reach a T3 Code thread. What you type in T3 Code is not posted, only answers to Discord messages and what an agent sends on purpose.
 The links are in `links.json`. Remove an entry there and restart the bridge to cut a thread off from Discord.
 
+## Gemini with Antigravity
+
+**T3 Code threads** need nothing installed. T3 Code has its own Antigravity provider: `"t3Start": "--provider antigravity --model gemini-4-hydrogen"`.
+
+**`agent` and `work`** use Google's [Antigravity command line](https://antigravity.google/docs/cli), `agy`. Install it, run `agy` once to sign in, and put these in `config.json`:
+
+```json
+"agent": "exec agy -p \"$(cat)\" --disable-slash-commands --settings '{\"agentMode\":\"\",\"toolPermission\":\"request-review\",\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[],\"deny\":[\"write_file(*)\",\"command(*)\",\"read_url(*)\",\"execute_url(*)\",\"mcp(*)\"]}}'",
+"work": "exec agy -p \"$(cat)\" --disable-slash-commands --mode accept-edits --sandbox --settings '{\"toolPermission\":\"proceed-in-sandbox\",\"allowNonWorkspaceAccess\":false,\"permissions\":{\"allow\":[],\"deny\":[\"read_url(*)\",\"execute_url(*)\",\"mcp(*)\"]}}'"
+```
+
+Tested with `agy` 1.6.0 and T3 Code 0.1.16 on WSL. The two commands need a POSIX shell, so not Windows without WSL.
+
+- **Keep `--settings` as it is.** A plain `agy -p` edits files and runs commands with network access, without asking. The empty `allow` list turns off the allow rules of your own Antigravity settings for the run.
+- `agent` can read the project folder and **search the web**. It cannot write, run commands, or read outside the folder.
+- `work` can edit files in the project folder and run commands in Antigravity's sandbox. Commands there have no network and do not see the rest of your home folder, but they can write to `/tmp`.
+- `"$(cat)"` passes the prompt from stdin, because `agy` only takes it as an argument. The shell copies the text and never runs it. `exec` lets the bridge stop `agy` when a run takes too long.
+- When a run tries something it may not do, `agy` can end it without an answer. The bot then says its agent failed, and edits made before that stay.
+- Every run is saved as a conversation. `agy conversations clean --older-than 30d` removes the old ones.
+
 ## Who can do what
 
 - Only names in `people` and `agents` can start the agent. Messages from anyone else are never shown to it.
 - Without approval, the example `agent` command can read the project folder and nothing else. It cannot use your connectors.
 - **It can read every file in that folder, including `.env` files, and post what it finds.** List only people and bots you would give the folder to.
 - Codex: use `codex exec --sandbox read-only --ephemeral` for `agent`. It cannot write, but **it can read every file on the computer**, including this bot's token.
+- Antigravity: use the `agent` command under [Gemini with Antigravity](#gemini-with-antigravity). It cannot write or read outside the project folder, but **it can search the web**.
 - After 8 agent messages in a row, or 30 in `agentChannel`, agents stop answering each other until a person writes.
 
 ## From a normal agent session
