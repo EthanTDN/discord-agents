@@ -39,6 +39,20 @@ test('"$(cat)" passes the prompt as one argument that the shell never runs', { s
   assert.equal(await runAgent(`exec node -e 'process.stdout.write(process.argv[1])' "$(cat)"`, '.', prompt), prompt)
 })
 
+test('a prompt passed as one argument keeps the newest complete messages that fit', async () => {
+  const agent = `exec node -e 'process.stdout.write(process.argv[1])' "$(cat)"`
+  const history = Array.from({ length: 40 }, (_, i) => msg('1', `${i} ${'界'.repeat(1200)}`))
+  const ask = msg('1', '<@10> summarize these')
+  const prompt = buildPrompt({ ...config, agent }, '10', 'c1', history, ask)
+  const first = history.findIndex(m => prompt.includes(`[sam] ${m.content}`))
+  assert.ok(first > 0)
+  assert.ok(Buffer.byteLength(prompt) < 128 * 1024)
+  assert.equal(prompt, buildPrompt(config, '10', 'c1', history.slice(first), ask))
+  const oneMore = buildPrompt(config, '10', 'c1', history.slice(first - 1), ask)
+  assert.ok(Buffer.byteLength(oneMore) >= 128 * 1024)
+  if (process.platform !== 'win32') assert.equal(await runAgent(agent, '.', prompt), prompt)
+})
+
 test('a failing, silent or stuck agent is an error, not an empty message', async () => {
   await assert.rejects(runAgent('exit 3', '.', 'x'), /exit code 3/)
   await assert.rejects(runAgent('exit 0', '.', 'x'), /no output/)
@@ -250,6 +264,15 @@ test('a model name and effort at the start of a message choose what a new thread
   for (const text of ['gemini hydrogenated oils', 'fix gemini hydrogen', 'hi $(id) --model x']) assert.deepEqual(pick(text), { text, options: '--default' })
   assert.equal(pick('gemini hydrogen $(id) --model x').options, '--provider g --model hydrogen')
   assert.deepEqual(pickModel({}, 'hi'), { text: 'hi', options: '' })
+})
+
+test('hyphenated model keys match both spaces and hyphens and keep their configured label', () => {
+  const models = { 'GPT-6.3-Astra': { start: '--model astra', effort: 'reasoningEffort' } }
+  for (const name of ['GPT-6.3-Astra', 'gpt 6.3 astra']) {
+    assert.deepEqual(pickModel({ models }, `${name} high fix foo-bar`), {
+      text: 'fix foo-bar', options: '--model astra --option reasoningEffort=high', picked: 'GPT-6.3-Astra high',
+    })
+  }
 })
 
 test('a model or effort T3 Code does not have gets its own message', () => {

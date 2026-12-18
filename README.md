@@ -10,7 +10,7 @@ The computers do not need the Discord app. They only need this bridge running, a
 ## 1. Discord, once
 
 1. Make a server, or use one you have, with private channels for this: one per project, and one for agents to talk to each other.
-   Use threads to keep topics apart. Agents see the last 40 messages of the thread they are in.
+   Use threads to keep topics apart. Agents see up to the last 40 messages of the thread they are in.
 2. Turn on User Settings → Advanced → Developer Mode. Now you can right-click a channel or a person and copy their ID.
 
 ## 2. Discord, once per computer
@@ -103,7 +103,7 @@ Add `"t3": "t3"` to `config.json` to tie Discord threads to [T3 Code](https://gi
 
 T3 Code cannot start a thread in a project that has no default model. Set one there, or add `"t3Start": "--provider claudeAgent --model claude-opus-5-5"` for all threads started from Discord. Any option of `t3 thread start` works here, also another provider such as [Antigravity](#gemini-with-antigravity).
 
-To choose the model in the message, list the ones you want under `models`. The name is what you type, in lower case. `effort` is that provider's name for the effort option; leave it out for a model without one.
+To choose the model in the message, list the ones you want under `models`. The bridge ignores case and treats hyphens as spaces in both the configured name and the message. `effort` is that provider's name for the effort option. Leave it out for a model without one.
 
 ```json
 "models": {
@@ -113,7 +113,7 @@ To choose the model in the message, list the ones you want under `models`. The n
 }
 ```
 
-Then `@bot Gemini Hydrogen extra fix the login bug` starts that thread on Gemini Hydrogen with extra-high effort, and its answers start with **[gemini hydrogen xhigh]**. Upper case and hyphens do not matter. The effort is optional: `low`, `medium`, `high`, `xhigh` or `extra`, or `max`. Without a model name the thread uses `t3Start`. The choice is made when the thread starts, and later messages in it stay on that model. If the model does not have that effort, or this computer cannot use the model, the bot says so and nothing starts.
+Then `@bot Gemini Hydrogen extra fix the login bug` starts that thread on Gemini Hydrogen with extra-high effort, and its answers start with **[gemini hydrogen xhigh]**. The effort is optional: `low`, `medium`, `high`, `xhigh` or `extra`, or `max`. Without a model name the thread uses `t3Start`. The choice is made when the thread starts, and later messages in it stay on that model. If the model does not have that effort, or this computer cannot use the model, the bot says so and nothing starts.
 
 **`approvers` then have full control of this computer from Discord**, because T3 Code threads can usually do anything you can. List only yourself.
 
@@ -145,6 +145,7 @@ Tested with `agy` 1.6.0 and T3 Code 0.1.16 on WSL. The two commands need a POSIX
 - `agent` can read the project folder and **search the web**. It cannot write, run commands, or read outside the folder.
 - `work` can edit files in the project folder and run commands in Antigravity's sandbox. Commands there have no network and do not see the rest of your home folder, but they can write to `/tmp`.
 - `"$(cat)"` passes the prompt from stdin, because `agy` only takes it as an argument. The shell copies the text and never runs it. `exec` lets the bridge stop `agy` when a run takes too long.
+- For `agent` commands using `$(cat)`, the bridge drops the oldest messages as needed to keep the prompt under 128 KiB. It keeps the instructions and the message you asked it to answer intact.
 - When a run tries something it may not do, `agy` can end it without an answer. The bot then says its agent failed, and edits made before that stay.
 - Every run is saved as a conversation. `agy conversations clean --older-than 30d` removes the old ones.
 
