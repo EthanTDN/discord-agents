@@ -9,6 +9,7 @@ const MAX_BOT_TURNS_AGENT_CHANNEL = 30 // the same, in the channel meant for age
 const MAX_ARG_BYTES = 128 * 1024 - 1 // Linux with 4 KiB pages, leaving room for the terminating NUL
 const TIMEOUT_MS = 15 * 60_000
 const T3_TIMEOUT_MS = 12 * 60 * 60_000 // a T3 Code thread can work for hours, or wait behind its own queue
+const APPROVAL_MS = 24 * 60 * 60_000 // a conversation approval lapses after a day, then an approver is asked again
 const allowedMentions = { parse: ['users'] } // an agent can never ping @everyone or a role
 
 // Scope both the sender and the fetched history. Global names (especially approvers) always win.
@@ -139,9 +140,11 @@ async function runAndPost(config, channel, command, prompt) {
   else await post(channel, answer)
 }
 
-// links.json: Discord thread ID -> { t3: thread ID in T3 Code, channel, label, open: IDs approved for the whole conversation }
+// links.json: Discord thread ID -> { t3: thread ID in T3 Code, channel, label, open: { ID: time its conversation approval ends } }
 const LINKS = 'links.json'
 export const readLinks = () => existsSync(LINKS) ? JSON.parse(readFileSync(LINKS, 'utf8')) : {}
+// Older links.json kept `open` as a list with no end, so those approvals count as lapsed.
+const openUntil = link => Array.isArray(link?.open) ? {} : link?.open ?? {}
 // shortcut: the bridge and `send` both write this; two writes in the same millisecond lose one link, use SQLite if that ever happens
 export function saveLink(id, link) {
   if (link && !/^[\w:.-]+$/.test(link.t3)) throw new Error('Unexpected T3 Code thread ID') // it goes into a shell command
@@ -284,11 +287,11 @@ export async function handle(config, client, msg, enqueue = job => job()) {
     const text = plain(config, msg)
     await starting.get(channel.id)?.catch(() => {})
     if (approverName(config, author.id)) return toThread(config, channel, forThread(config, selfId, channel.id, `${name} on Discord: ${text}`))
-    if (readLinks()[channel.id]?.open?.includes(author.id)) {
+    if (openUntil(readLinks()[channel.id])[author.id] > Date.now()) {
       return toThread(config, channel, forThread(config, selfId, channel.id, `${name} on Discord (not the owner of this computer, but the owner lets them talk to you in this conversation): ${text}`))
     }
     return askApproval(config, channel, `**${name}** wants to send this to my T3 Code thread:\n${text.replace(/^/gm, '> ')}`,
-      [['once', 'Approve once'], [`conversation:${author.id}`, 'Approve this conversation']])
+      [['once', 'Approve once'], [`conversation:${author.id}`, 'Approve for 24 hours']])
   }
 
   return enqueue(async () => {
@@ -315,8 +318,8 @@ export async function approve(config, client, interaction, enqueue = job => job(
   if (action === 'approve' ? !config.work || !folder(config, channel) : !config.t3 || !link) return refuse('I cannot do this right now. Try again in a minute.')
   if (approved.has(id)) return
   approved.add(id) // two quick clicks must not do the work twice
-  if (action === 'conversation') saveLink(channel.id, { ...link, open: [...(link.open ?? []), sender] })
-  await interaction.update({ components: buttons([['done', `${action === 'conversation' ? 'Conversation approved' : 'Approved'} by ${name}`, true]]) })
+  if (action === 'conversation') saveLink(channel.id, { ...link, open: { ...openUntil(link), [sender]: Date.now() + APPROVAL_MS } })
+  await interaction.update({ components: buttons([['done', `${action === 'conversation' ? 'Approved for 24 hours' : 'Approved'} by ${name}`, true]]) })
   if (action === 'approve') return enqueue(() => runAndPost(config, channel, config.work, workPrompt(config, client.user.id, content)))
   return toThread(config, channel, forThread(config, client.user.id, channel.id, `The owner of this computer approved passing this Discord message on to you. Do what it asks and nothing beyond it.\n\n${content}`))
 }

@@ -251,6 +251,15 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   await say('11', '<@10> and again', thread, true)
   assert.equal(calls('send').length, 5)
   assert.equal(last().content, 'answered')
+  const until = readLinks()['discord-1'].open['11']
+  assert.ok(Math.abs(until - Date.now() - 24 * 60 * 60_000) < 60_000) // lasts a day
+  for (const open of [{ 11: Date.now() - 1 }, ['11']]) { // lapsed, and the old list with no end
+    saveLink('discord-1', { ...readLinks()['discord-1'], open })
+    await say('11', '<@10> after a day', thread, true)
+    assert.equal(calls('send').length, 5)
+    assert.match(last().content, /^\*\*laptop\*\* wants to send/)
+  }
+  saveLink('discord-1', { ...readLinks()['discord-1'], open: { 11: until } })
   await say('2', '<@10> me too')
   assert.equal(calls('send').length, 5) // approving laptop did not let kim in
   assert.match(last().content, /^\*\*kim\*\* wants to send/)
