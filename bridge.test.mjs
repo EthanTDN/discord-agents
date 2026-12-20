@@ -271,10 +271,22 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   await say('1', 'New thread name', thread, false, true) // the notice Discord posts for a rename
   await say('1', '') // only a picture
   await say('1', 'hello', room) // not a linked thread
-  await say('2', 'kim just types')
+  await say('2', 'kim in an unlinked channel', room)
+  await say('2', '<@11> asking laptop')
+  await say('666', 'stranger just types')
   await say('11', 'laptop just types', thread, true) // approved, but still has to mention
   assert.equal(calls('send').length, 7)
   assert.equal(sent.length, before + 1)
+
+  await say('2', 'kim just types')
+  assert.match(last().content, /kim.*wants to send[\s\S]*kim just types/)
+  assert.equal(calls('send').length, 7)
+  assert.equal(await click('2', 'conversation:2'), 1)
+  assert.equal(calls('send').length, 7)
+  await click('1', 'conversation:2')
+  await say('2', 'plain follow-up')
+  assert.equal(calls('send').length, 9)
+  assert.match(calls('send').at(-1).input, /plain follow-up/)
 })
 
 test('a model name and effort at the start of a message choose what a new thread runs on', () => {

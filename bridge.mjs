@@ -266,10 +266,11 @@ export async function handle(config, client, msg, enqueue = job => job()) {
 
   const linked = starting.has(channel.id) || readLinks()[channel.id]
   const { users, roles, everyone } = msg.mentions
-  // In a linked thread an approver can just type, unless it is for someone else or a notice such as a rename.
+  // Listed people can just type in a linked thread. The approval check below still applies.
   // With several bots in it, that goes to the one that opened the thread.
   const othersThread = channel.ownerId !== selfId && Object.values(config.agents).includes(channel.ownerId)
-  const justTyped = config.t3 && linked && !othersThread && approverName(config, author.id) && msg.content && !msg.system && !users.size && !roles.size && !everyone
+  const person = !author.bot && Object.values(config.people).includes(author.id)
+  const justTyped = config.t3 && linked && !othersThread && person && msg.content && !msg.system && !users.size && !roles.size && !everyone
   // has() also accepts the bot's role: Discord makes one with the same name, and people pick it by accident
   if (!justTyped && !msg.mentions.has(client.user, { ignoreEveryone: true })) return
 

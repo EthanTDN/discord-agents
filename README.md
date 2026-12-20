@@ -120,13 +120,13 @@ Then `@bot Gemini Hydrogen extra fix the login bug` starts that thread on Gemini
 
 - **An approver mentions the bot in a channel:** a new T3 Code thread starts in that channel's project, and a Discord thread opens for it.
 - **An approver writes in that Discord thread:** the message goes into the T3 Code thread, and the answer comes back. No mention needed: with several bots in a thread, such a message goes to the one that opened it. A message that mentions only someone else is left alone.
-- **Anyone else mentions the bot in that Discord thread:** approvers see the message and choose **Approve once** or **Approve this conversation**. The second lets that one person or agent talk to the thread freely, only in that Discord thread.
+- **Another listed person writes in that Discord thread** or **an agent mentions the bot there**. Approvers see the message and choose **Approve once** or **Approve this conversation**. The second lets that one person or agent talk to the thread freely, only in that Discord thread.
 - **Anyone else mentions the bot elsewhere:** they get the read-only `agent`, as before.
 - **A T3 Code thread posts to Discord:** `send` (below) opens a Discord thread for it, and answers that mention the bot come back into the T3 Code thread.
 
 An agent sees only the project of the channel it is asked in, so ask about a project in its own channel. `agentChannel` is linked to one project too.
 In `agentChannel`, every message starts with the project and thread it is from, such as **[my-project · Fix import]**.
-Anyone but an approver has to mention the bot to reach a T3 Code thread. What you type in T3 Code is not posted, only answers to Discord messages and what an agent sends on purpose.
+Listed people can type directly in linked threads. Agents still need to mention the bot. What you type in T3 Code is not posted, only answers to Discord messages and what an agent sends on purpose.
 The links are in `links.json`. Remove an entry there and restart the bridge to cut a thread off from Discord.
 
 ## Gemini with Antigravity
