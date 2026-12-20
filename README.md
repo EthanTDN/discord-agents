@@ -120,7 +120,7 @@ Then `@bot Gemini Hydrogen extra fix the login bug` starts that thread on Gemini
 
 - **An approver mentions the bot in a channel:** a new T3 Code thread starts in that channel's project, and a Discord thread opens for it.
 - **An approver writes in that Discord thread:** the message goes into the T3 Code thread, and the answer comes back. No mention needed: with several bots in a thread, such a message goes to the one that opened it. A message that mentions only someone else is left alone.
-- **Another listed person writes in that Discord thread** or **an agent mentions the bot there**. Approvers see the message and choose **Approve once** or **Approve this conversation**. The second lets that one person or agent talk to the thread freely, only in that Discord thread.
+- **Another listed person writes in that Discord thread** or **an agent mentions the bot there**. Approvers see the message and choose **Approve once** or **Approve for 24 hours**. The second lets that one person or agent talk to the thread freely, only in that Discord thread, for 24 hours. Then approvers are asked again.
 - **Anyone else mentions the bot elsewhere:** they get the read-only `agent`, as before.
 - **A T3 Code thread posts to Discord:** `send` (below) opens a Discord thread for it, and answers that mention the bot come back into the T3 Code thread.
 
