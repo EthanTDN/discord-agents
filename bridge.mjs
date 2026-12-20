@@ -11,6 +11,12 @@ const TIMEOUT_MS = 15 * 60_000
 const T3_TIMEOUT_MS = 12 * 60 * 60_000 // a T3 Code thread can work for hours, or wait behind its own queue
 const allowedMentions = { parse: ['users'] } // an agent can never ping @everyone or a role
 
+// Scope both the sender and the fetched history. Global names (especially approvers) always win.
+const forChannel = (config, id) => {
+  const guests = config.channelPeople?.[id]
+  return guests ? { ...config, people: { ...guests, ...config.people } } : config
+}
+
 const nameOf = (config, id) =>
   Object.entries({ ...config.people, ...config.agents }).find(([, v]) => v === id)?.[0]
 
@@ -104,6 +110,7 @@ const buttons = choices => [{
 }]
 
 const parentOf = channel => channel.isThread() ? channel.parentId : channel.id
+const isThreadType = type => [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(type)
 const folder = (config, channel) => config.channels[parentOf(channel)]
 
 const approverName = (config, userId) => config.approvers?.find(name => config.people[name] === userId)
@@ -253,6 +260,7 @@ export async function handle(config, client, msg, enqueue = job => job()) {
   const { id: selfId } = client.user
   const { channel, author } = msg
   if (author.id === selfId) return
+  config = forChannel(config, parentOf(channel))
   const name = nameOf(config, author.id)
   if (!name || !folder(config, channel)) return
 
@@ -301,6 +309,7 @@ export async function approve(config, client, interaction, enqueue = job => job(
   const [action, sender] = interaction.customId.split(':')
   const { id, content } = interaction.message
   const channel = await client.channels.fetch(interaction.channelId)
+  config = forChannel(config, parentOf(channel))
   const link = readLinks()[channel.id]
   if (action === 'approve' ? !config.work || !folder(config, channel) : !config.t3 || !link) return refuse('I cannot do this right now. Try again in a minute.')
   if (approved.has(id)) return
@@ -316,7 +325,7 @@ export async function send(config, rest, target, text, t3Id, cwd) {
   let id = target, link
   if (config.t3 && t3Id) {
     const channel = await rest.get(Routes.channel(target))
-    const isThread = [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(channel.type)
+    const isThread = isThreadType(channel.type)
     const parent = isThread ? channel.parent_id : target
     if (!config.channels[parent]) throw new Error('This channel is not in config.json, so answers could not come back')
     const links = readLinks()
@@ -357,7 +366,9 @@ if (process.argv[1] === import.meta.filename) {
   } else if (command === 'read') {
     if (!channelId) throw new Error('Usage: npm run read -- <channel id>')
     const messages = await rest.get(Routes.channelMessages(channelId), { query: new URLSearchParams({ limit: 20 }) })
-    console.log(trusted(config, messages.reverse()).map(m => line(config, m)).join('\n'))
+    const channel = config.channelPeople && !config.channels[channelId] ? await rest.get(Routes.channel(channelId)) : null
+    const scoped = forChannel(config, isThreadType(channel?.type) ? channel.parent_id : channelId)
+    console.log(trusted(scoped, messages.reverse()).map(m => line(scoped, m)).join('\n'))
   } else {
     const { Guilds, GuildMessages, MessageContent } = GatewayIntentBits
     const client = new Client({ intents: [Guilds, GuildMessages, MessageContent] })

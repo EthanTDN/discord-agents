@@ -106,6 +106,35 @@ test('only a listed name, mentioning this bot, in a listed channel, starts the a
   assert.doesNotMatch(failure, /private/)
 })
 
+test('channel guests can ask in one project and its threads, without entering other histories or replacing an approver', async () => {
+  const live = {
+    ...config, channels: { room: '.', other: '.' }, approvers: ['sam'], t3: 'exit 1',
+    channelPeople: { room: { guest: '2', sam: '3' } },
+    agent: `node -e "process.stdin.pipe(process.stdout)"`,
+  }
+  const ask = async (from, room, thread = false) => {
+    const sent = []
+    await handle(live, { user: { id: '10' } }, {
+      ...msg(from, '<@10> hello'), mentions: { has: () => true }, react: async () => {},
+      channel: {
+        id: thread ? 'guest-thread' : room, parentId: thread ? room : 'category', isThread: () => thread,
+        messages: { fetch: async () => new Map([[0, msg('2', 'guest history')]]) },
+        send: async x => sent.push(x.content),
+      },
+    })
+    return sent.join('')
+  }
+  for (const thread of [false, true]) {
+    const prompt = await ask('2', 'room', thread)
+    assert.match(prompt, /\[guest\] guest history/)
+    assert.match(prompt, /\[guest\] <@10> hello$/)
+    assert.equal(await ask('2', 'other', thread), '')
+    assert.doesNotMatch(await ask('11', 'other', thread), /guest/)
+  }
+  assert.equal(await ask('3', 'room'), '')
+  assert.deepEqual(live.people, { sam: '1' })
+})
+
 test('work starts only when an approver clicks, once, and with nothing but the plan', async () => {
   const sent = [], replies = [], updates = []
   const channel = {
@@ -166,7 +195,7 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   `)
   const calls = command => readFileSync('calls', 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(c => c.command === command)
   const live = {
-    people: { sam: '1', kim: '2' }, agents: config.agents, approvers: ['sam'], channels: { room: '.', agents: '.' }, agentChannel: 'agents',
+    people: { sam: '1' }, channelPeople: { room: { kim: '2' } }, agents: config.agents, approvers: ['sam'], channels: { room: '.', agents: '.' }, agentChannel: 'agents',
     agent: 'echo read-only', t3: `node "${process.cwd()}/t3.mjs"`, t3Start: '--provider p --model m',
   }
   const sent = [], names = []
@@ -224,6 +253,8 @@ test('T3 Code threads: the owner gets straight in, everyone else needs approval'
   assert.equal(last().content, 'answered')
   await say('2', '<@10> me too')
   assert.equal(calls('send').length, 5) // approving laptop did not let kim in
+  assert.match(last().content, /^\*\*kim\*\* wants to send/)
+  assert.equal(await click('2', 'conversation:2'), 1) // guests cannot approve themselves
 
   await say('1', 'no mention needed')
   assert.equal(calls('send').length, 6)

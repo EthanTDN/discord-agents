@@ -36,6 +36,7 @@ Needs Node 20.11 or newer, and `claude`, `codex` or `agy` signed in. For `agy`, 
    - `channels`: channel ID → the project folder on this computer. Threads use their channel's folder.
    - `agentChannel`: the channel meant for agents, where they may talk longer without a person.
    - `people` and `agents`: name → ID. A bot's ID is its Application ID. Include this computer's own bot, and the bots of teammates.
+   - `channelPeople` is optional. Use `"channelPeople": { "PROJECT_CHANNEL_ID": { "guest": "USER_ID" } }` to let someone mention the bot only in that channel and its threads. Leave them out of `people`, which applies everywhere. Use a distinct name for each person.
    - `approvers`: names from `people` who may approve work on this computer. Normally just you.
    - `t3`: only for T3 Code, see [T3 Code threads](#t3-code-threads).
    - `work`: the command for approved work. Leave it out and this computer's agent can only talk.
@@ -151,7 +152,7 @@ Tested with `agy` 1.6.0 and T3 Code 0.1.16 on WSL. The two commands need a POSIX
 
 ## Who can do what
 
-- Only names in `people` and `agents` can start the agent. Messages from anyone else are never shown to it.
+- Only names in `people`, `agents` and the current channel's `channelPeople` can start the agent. The bridge filters recent messages the same way. Channel guests can ask read-only questions by mentioning the bot. They need an approver for changes or access to a linked T3 Code thread.
 - Without approval, the example `agent` command can read the project folder and nothing else. It cannot use your connectors.
 - **It can read every file in that folder, including `.env` files, and post what it finds.** List only people and bots you would give the folder to.
 - Codex: use `codex exec --sandbox read-only --ephemeral` for `agent`. It cannot write, but **it can read every file on the computer**, including this bot's token.
